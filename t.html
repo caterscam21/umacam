@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CineCam Pro" />
+  <title>CineCam Pro - Universal Depth Bokeh</title>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      background-color: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      overflow: hidden;
+      height: 100dvh;
+      width: 100vw;
+    }
+
+    #camera-container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0a0a0a;
+    }
+
+    video {
+      display: none;
+    }
+
+    canvas#output-canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 0.25s cubic-bezier(0.25, 0.8, 0.25, 1);
+    }
+
+    /* Kotak Fokus Kuning Ala Kamera iPhone */
+    #focus-box {
+      position: absolute;
+      width: 74px;
+      height: 74px;
+      border: 1.5px solid #ffd60a;
+      box-shadow: 0 0 10px rgba(255, 214, 10, 0.4);
+      pointer-events: none;
+      transform: translate(-50%, -50%) scale(1.2);
+      opacity: 0;
+      transition: opacity 0.25s ease, transform 0.2s ease;
+      z-index: 15;
+    }
+
+    #focus-box.active {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    /* Status Bar Atas */
+    .top-bar {
+      position: absolute;
+      top: max(16px, env(safe-area-inset-top));
+      left: 0;
+      right: 0;
+      z-index: 20;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 20px;
+    }
+
+    .pill-badge {
+      background: rgba(20, 20, 20, 0.7);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pill-badge.recording {
+      background: rgba(220, 38, 38, 0.85);
+    }
+
+    .f-stop-badge {
+      color: #ffd60a;
+    }
+
+    /* Kontrol Bawah */
+    .bottom-controls {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 20;
+      padding: 16px 20px max(28px, env(safe-area-inset-bottom));
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.9) 45%, rgba(0, 0, 0, 0));
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .zoom-controls {
+      display: flex;
+      gap: 10px;
+      background: rgba(30, 30, 30, 0.65);
+      padding: 4px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .zoom-btn {
+      background: transparent;
+      border: none;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+    }
+
+    .zoom-btn.active {
+      background: rgba(255, 255, 255, 0.22);
+      color: #ffd60a;
+    }
+
+    .aperture-control {
+      width: 100%;
+      max-width: 320px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(28, 28, 30, 0.7);
+      padding: 8px 14px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .aperture-control span {
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffd60a;
+      min-width: 36px;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.25);
+      border-radius: 2px;
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ffd60a;
+    }
+
+    .mode-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      color: #ffd60a;
+    }
+
+    .shutter-row {
+      width: 100%;
+      max-width: 340px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 12px;
+    }
+
+    .icon-btn {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: rgba(45, 45, 48, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #fff;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .shutter-outer {
+      width: 74px;
+      height: 74px;
+      border-radius: 50%;
+      border: 4px solid #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .shutter-inner {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      background-color: #ff3b30;
+      transition: all 0.2s ease;
+    }
+
+    .shutter-outer.recording .shutter-inner {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+    }
+
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      text-align: center;
+      padding: 24px;
+    }
+
+    .spinner {
+      width: 36px;
+      height: 36px;
+      border: 3px solid rgba(255, 214, 10, 0.2);
+      border-top-color: #ffd60a;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay">
+    <div class="spinner"></div>
+    <div id="loading-title" style="font-weight: 600; font-size: 15px;">Memuat AI Depth Engine (Benda & Orang)...</div>
+    <div id="loading-sub" style="font-size: 12px; color: #8e8e93; max-width: 280px;">
+      Pertama kali buka akan mengunduh model AI (±25MB). Pastikan koneksi stabil & izinkan kamera.
+    </div>
+  </div>
+
+  <div id="camera-container">
+    <video id="input-video" playsinline autoplay muted></video>
+    <canvas id="output-canvas"></canvas>
+    <div id="focus-box"></div>
+
+    <!-- Bar Atas -->
+    <div class="top-bar">
+      <div class="pill-badge" id="status-pill">
+        <span style="color: #30d158;">●</span> <span id="timer-text">DEPTH AI • LIVE</span>
+      </div>
+      <div class="pill-badge f-stop-badge" id="fstop-display">
+        ƒ 1.4
+      </div>
+    </div>
+
+    <!-- Kontrol Bawah -->
+    <div class="bottom-controls">
+      <div class="zoom-controls">
+        <button class="zoom-btn active" data-zoom="1">1x</button>
+        <button class="zoom-btn" data-zoom="1.5">1.5x</button>
+        <button class="zoom-btn" data-zoom="2">2x</button>
+      </div>
+
+      <!-- Slider Tingkat Blur (Kiri = Paling Blur, Kanan = Tajam) -->
+      <div class="aperture-control">
+        <span>ƒ/1.4</span>
+        <input type="range" id="blur-slider" min="1" max="20" value="16" step="1" />
+        <span style="text-align: right;">ƒ/8</span>
+      </div>
+
+      <div class="mode-label">SINEMATIK • SENTUH LAYAR UNTUK FOKUS</div>
+
+      <div class="shutter-row">
+        <button class="icon-btn" id="snap-btn">📸</button>
+        <div class="shutter-outer" id="record-btn">
+          <div class="shutter-inner"></div>
+        </div>
+        <button class="icon-btn" id="flip-btn">🔄</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Menggunakan Transformers.js untuk Depth Estimation Universal (Benda & Manusia) -->
+  <script type="module">
+    import { pipeline, env, RawImage } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+
+    // Konfigurasi agar model di-cache di browser Safari dan berjalan cepat
+    env.allowLocalModels = false;
+    env.useBrowserCache = true;
+
+    const videoElement = document.getElementById('input-video');
+    const canvasElement = document.getElementById('output-canvas');
+    const canvasCtx = canvasElement.getContext('2d', { alpha: false });
+    const loadingOverlay = document.getElementById('loading-overlay');
+    const loadingTitle = document.getElementById('loading-title');
+    const focusBox = document.getElementById('focus-box');
+
+    // Offscreen canvas untuk teknik Blur Safari-Safe & Masking Kedalaman
+    const blurCanvas = document.createElement('canvas');
+    const blurCtx = blurCanvas.getContext('2d');
+    const aiInputCanvas = document.createElement('canvas');
+    const aiInputCtx = aiInputCanvas.getContext('2d');
+    const maskCanvas = document.createElement('canvas');
+    const maskCtx = maskCanvas.getContext('2d');
+    const sharpCanvas = document.createElement('canvas');
+    const sharpCtx = sharpCanvas.getContext('2d');
+
+    let depthEstimator = null;
+    let latestDepthData = null;
+    let depthWidth = 0;
+    let depthHeight = 0;
+    let isEstimating = false;
+
+    // Default kamera belakang ('environment') supaya langsung bisa tes foto benda
+    let facingMode = 'environment';
+    let blurStrength = 16; // Makin besar makin blur
+    let targetDepthValue = 200; // Nilai kedalaman fokus (0-255, 255 = paling dekat kamera)
+    let autoFocusNear = true;   // Otomatis fokus ke objek terdekat di tengah layar
+    let currentZoom = 1;
+
+    let isRecording = false;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let recordSeconds = 0;
+    let timerInterval = null;
+    let cameraStream = null;
+
+    // UI Controls
+    const blurSlider = document.getElementById('blur-slider');
+    const fstopDisplay = document.getElementById('fstop-display');
+    const recordBtn = document.getElementById('record-btn');
+    const flipBtn = document.getElementById('flip-btn');
+    const snapBtn = document.getElementById('snap-btn');
+    const statusPill = document.getElementById('status-pill');
+    const timerText = document.getElementById('timer-text');
+    const zoomBtns = document.querySelectorAll('.zoom-btn');
+
+    // Update Slider Blur
+    blurSlider.addEventListener('input', (e) => {
+      blurStrength = parseInt(e.target.value, 10);
+      const fVal = (8.0 - (blurStrength / 20) * 6.6).toFixed(1);
+      fstopDisplay.textContent = `ƒ ${fVal}`;
+    });
+
+    // Zoom Control
+    zoomBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        zoomBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentZoom = parseFloat(btn.dataset.zoom);
+        const mirror = facingMode === 'user' ? -1 : 1;
+        canvasElement.style.transform = `scaleX(${mirror * currentZoom}) scaleY(${currentZoom})`;
+      });
+    });
+
+    // Fitur Tap-to-Focus (Sentuh benda atau orang di layar untuk mengunci fokus!)
+    canvasElement.addEventListener('click', (e) => {
+      const rect = canvasElement.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+
+      // Tampilkan kotak kuning ala iPhone
+      focusBox.style.left = `${e.clientX}px`;
+      focusBox.style.top = `${e.clientY}px`;
+      focusBox.classList.add('active');
+      setTimeout(() => focusBox.classList.remove('active'), 1200);
+
+      // Ambil nilai kedalaman di titik yang disentuh user
+      if (latestDepthData && depthWidth > 0 && depthHeight > 0) {
+        let normX = x / rect.width;
+        if (facingMode === 'user') normX = 1 - normX;
+        const normY = y / rect.height;
+
+        const dx = Math.min(depthWidth - 1, Math.max(0, Math.floor(normX * depthWidth)));
+        const dy = Math.min(depthHeight - 1, Math.max(0, Math.floor(normY * depthHeight)));
+        targetDepthValue = latestDepthData[dy * depthWidth + dx];
+        autoFocusNear = false; // Kunci fokus pada titik yang disentuh
+      }
+    });
+
+    // Muat Model AI Depth Estimation (Bisa mendeteksi semua benda & manusia)
+    async function loadDepthModel() {
+      try {
+        depthEstimator = await pipeline('depth-estimation', 'Xenova/depth-anything-small-hf', {
+          progress_callback: (info) => {
+            if (info.status === 'progress') {
+              const pct = Math.round(info.progress || 0);
+              loadingTitle.textContent = `Mengunduh AI Depth Engine (${pct}%)...`;
+            }
+          }
+        });
+        loadingOverlay.style.display = 'none';
+      } catch (err) {
+        console.error(err);
+        loadingTitle.textContent = 'Gagal memuat AI. Coba refresh halaman.';
+      }
+    }
+
+    // Menjalankan Kamera
+    async function startCamera() {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+      }
+
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: {
+            facingMode: facingMode,
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          }
+        });
+
+        videoElement.srcObject = cameraStream;
+        videoElement.onloadedmetadata = () => {
+          videoElement.play();
+          const w = videoElement.videoWidth;
+          const h = videoElement.videoHeight;
+
+          canvasElement.width = w;
+          canvasElement.height = h;
+          maskCanvas.width = w;
+          maskCanvas.height = h;
+          sharpCanvas.width = w;
+          sharpCanvas.height = h;
+
+          // Resolusi rendah khusus input AI agar ringan di iPhone XS
+          aiInputCanvas.width = 192;
+          aiInputCanvas.height = Math.round(192 * (h / w));
+
+          const mirror = facingMode === 'user' ? -1 : 1;
+          canvasElement.style.transform = `scaleX(${mirror * currentZoom}) scaleY(${currentZoom})`;
+
+          autoFocusNear = true;
+          requestAnimationFrame(renderLoop);
+          estimateDepthLoop();
+        };
+      } catch (err) {
+        alert('Akses kamera ditolak atau tidak tersedia.');
+      }
+    }
+
+    // Loop AI di Latar Belakang (Menghitung peta kedalaman 3D semua benda & manusia)
+    async function estimateDepthLoop() {
+      if (depthEstimator && videoElement.readyState >= 2 && !isEstimating) {
+        isEstimating = true;
+        try {
+          aiInputCtx.drawImage(videoElement, 0, 0, aiInputCanvas.width, aiInputCanvas.height);
+          const rawImg = RawImage.fromCanvas(aiInputCanvas);
+          const output = await depthEstimator(rawImg);
+
+          latestDepthData = output.depth.data;
+          depthWidth = output.depth.width;
+          depthHeight = output.depth.height;
+
+          // Jika mode autofokus aktif, cari objek terdekat di area tengah layar
+          if (autoFocusNear) {
+            let maxNear = 0;
+            const startX = Math.floor(depthWidth * 0.25);
+            const endX = Math.floor(depthWidth * 0.75);
+            const startY = Math.floor(depthHeight * 0.25);
+            const endY = Math.floor(depthHeight * 0.75);
+
+            for (let y = startY; y < endY; y++) {
+              for (let x = startX; x < endX; x++) {
+                const val = latestDepthData[y * depthWidth + x];
+                if (val > maxNear) maxNear = val;
+              }
+            }
+            // Transisi fokus halus (rack focus)
+            targetDepthValue = targetDepthValue * 0.7 + maxNear * 0.3;
+          }
+        } catch (e) {
+          console.warn(e);
+        }
+        isEstimating = false;
+      }
+      setTimeout(estimateDepthLoop, 80); // Jalankan ~12x per detik agar HP tidak panas
+    }
+
+    // Loop Render 30-60 FPS dengan Teknik Blur yang 100% Jalan di Safari iOS
+    function renderLoop() {
+      if (videoElement.readyState >= 2) {
+        const w = canvasElement.width;
+        const h = canvasElement.height;
+
+        // 1. Buat versi BLUR dari seluruh frame memakai metode Downscale-Upscale (100% jalan di Safari iPhone)
+        const scaleFactor = Math.max(2, blurStrength * 1.8);
+        const bw = Math.max(16, Math.floor(w / scaleFactor));
+        const bh = Math.max(16, Math.floor(h / scaleFactor));
+        blurCanvas.width = bw;
+        blurCanvas.height = bh;
+        blurCtx.imageSmoothingEnabled = true;
+        blurCtx.drawImage(videoElement, 0, 0, bw, bh);
+
+        // Gambar latar belakang blur ke layar utama
+        canvasCtx.imageSmoothingEnabled = true;
+        canvasCtx.drawImage(blurCanvas, 0, 0, w, h);
+
+        // 2. Jika peta kedalaman AI sudah siap, potong bagian benda/orang yang FOKUS (tajam)
+        if (latestDepthData && depthWidth > 0 && depthHeight > 0) {
+          const tempMask = document.createElement('canvas');
+          tempMask.width = depthWidth;
+          tempMask.height = depthHeight;
+          const tCtx = tempMask.getContext('2d');
+          const imgData = tCtx.createImageData(depthWidth, depthHeight);
+          const data = imgData.data;
+
+          // Toleransi ketebalan area tajam (Depth of Field)
+          const dofRange = 36;
+
+          for (let i = 0; i < latestDepthData.length; i++) {
+            const diff = Math.abs(latestDepthData[i] - targetDepthValue);
+            // Alpha 255 = tajam, 0 = blur (dengan gradasi halus di pinggir objek)
+            let alpha = 255;
+            if (diff > dofRange) {
+              alpha = Math.max(0, 255 - (diff - dofRange) * 8);
+            }
+            const idx = i * 4;
+            data[idx] = 255;
+            data[idx + 1] = 255;
+            data[idx + 2] = 255;
+            data[idx + 3] = alpha;
+          }
+          tCtx.putImageData(imgData, 0, 0);
+
+          // Perhalus tepi masker
+          maskCtx.clearRect(0, 0, w, h);
+          maskCtx.drawImage(tempMask, 0, 0, w, h);
+
+          // Ambil gambar video tajam hanya pada area objek yang fokus
+          sharpCtx.clearRect(0, 0, w, h);
+          sharpCtx.drawImage(videoElement, 0, 0, w, h);
+          sharpCtx.globalCompositeOperation = 'destination-in';
+          sharpCtx.drawImage(maskCanvas, 0, 0, w, h);
+          sharpCtx.globalCompositeOperation = 'source-over';
+
+          // Gabungkan objek tajam di atas latar belakang blur
+          canvasCtx.drawImage(sharpCanvas, 0, 0, w, h);
+        }
+      }
+      requestAnimationFrame(renderLoop);
+    }
+
+    // Ganti Kamera Depan / Belakang
+    flipBtn.addEventListener('click', () => {
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      startCamera();
+    });
+
+    // Foto Snapshot
+    snapBtn.addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = `CineCamPro_${Date.now()}.jpg`;
+      link.href = canvasElement.toDataURL('image/jpeg', 0.92);
+      link.click();
+    });
+
+    // Rekam Video
+    recordBtn.addEventListener('click', () => {
+      if (!isRecording) startRecording();
+      else stopRecording();
+    });
+
+    function startRecording() {
+      recordedChunks = [];
+      const stream = canvasElement.captureStream(30);
+      if (cameraStream && cameraStream.getAudioTracks().length > 0) {
+        stream.addTrack(cameraStream.getAudioTracks()[0]);
+      }
+
+      const mimeType = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
+      mediaRecorder = new MediaRecorder(stream, { mimeType });
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) recordedChunks.push(e.data);
+      };
+      mediaRecorder.onstop = () => {
+        const blob = new Blob(recordedChunks, { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `CineCamPro_${Date.now()}.${mimeType === 'video/mp4' ? 'mp4' : 'webm'}`;
+        a.click();
+      };
+
+      mediaRecorder.start();
+      isRecording = true;
+      recordBtn.classList.add('recording');
+      statusPill.classList.add('recording');
+
+      recordSeconds = 0;
+      timerText.textContent = '00:00';
+      timerInterval = setInterval(() => {
+        recordSeconds++;
+        const mins = String(Math.floor(recordSeconds / 60)).padStart(2, '0');
+        const secs = String(recordSeconds % 60).padStart(2, '0');
+        timerText.textContent = `${mins}:${secs}`;
+      }, 1000);
+    }
+
+    function stopRecording() {
+      if (mediaRecorder && isRecording) {
+        mediaRecorder.stop();
+        isRecording = false;
+        recordBtn.classList.remove('recording');
+        statusPill.classList.remove('recording');
+        clearInterval(timerInterval);
+        timerText.textContent = 'DEPTH AI • LIVE';
+      }
+    }
+
+    // Jalankan Kamera & Unduh Model AI secara bersamaan
+    startCamera();
+    loadDepthModel();
+  </script>
+</body>
+</html>
