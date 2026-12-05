@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090b10">
+<title>UmaCam — Cinematic Camera</title>
+<style>
+:root{color-scheme:dark;--bg:#090b10;--panel:#151922;--muted:#9ba4b4;--accent:#ff365d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:620px;margin:auto;padding:18px 16px 30px}
+header{display:flex;align-items:center;justify-content:space-between;margin:4px 2px 16px}
+.brand{font-weight:850;letter-spacing:.16em;font-size:21px}.sub{font-size:10px;color:var(--muted);letter-spacing:.18em;margin-top:4px}
+.pill{font-size:11px;color:#cbd2df;border:1px solid #303744;padding:7px 10px;border-radius:30px}
+.preview{position:relative;background:#000;border-radius:22px;overflow:hidden;aspect-ratio:9/16;max-height:66vh;display:grid;place-items:center;border:1px solid #252b36}
+canvas{width:100%;height:100%;object-fit:cover}video{display:none}
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:15px;pointer-events:none}
+.topline{display:flex;justify-content:space-between;align-items:center}.live{font-size:11px;background:#171b22cc;padding:7px 10px;border-radius:20px}.dot{display:inline-block;width:7px;height:7px;background:var(--accent);border-radius:50%;margin-right:6px}
+.focus{align-self:center;width:74px;height:74px;border:1px solid #ffffff9c;border-radius:50%;margin:auto;opacity:.6}
+.bottomline{display:flex;justify-content:space-between;font-size:11px;color:#e5e8ef;text-shadow:0 1px 4px #000}
+.panel{background:var(--panel);border:1px solid #252c38;border-radius:18px;padding:16px;margin-top:14px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.label{font-size:13px;font-weight:650}.value{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent);margin:13px 0 4px}
+.actions{display:flex;gap:10px;margin-top:14px}.btn{border:0;border-radius:14px;padding:14px 12px;font-size:14px;font-weight:700;color:white;background:#252c38;flex:1}.btn.primary{background:var(--accent)}.btn:disabled{opacity:.45}
+select{background:#252c38;color:white;border:1px solid #394252;border-radius:10px;padding:9px}
+.note{font-size:11px;line-height:1.5;color:var(--muted);margin:12px 3px}
+.status{font-size:12px;color:#c5ccd8;line-height:1.5;min-height:18px}
+a{color:#ff8aa0}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="brand">UMACAM</div><div class="sub">CINEMATIC CAMERA · BETA 1.0</div></div><div class="pill">iPhone Edition</div></header>
+<div class="preview">
+  <canvas id="view" width="720" height="1280"></canvas>
+  <video id="video" playsinline muted></video>
+  <div class="overlay"><div class="topline"><span class="live"><i class="dot"></i><span id="liveText">STANDBY</span></span><span class="live">1080 · AUTO</span></div><div class="focus"></div><div class="bottomline"><span>UMA CAM</span><span id="recTime">00:00</span></div></div>
+</div>
+<div class="panel">
+ <div class="row"><span class="label">Background Blur</span><span class="value" id="blurVal">18</span></div>
+ <input id="blur" type="range" min="0" max="32" value="18">
+ <div class="row"><span class="label">Kekuatan efek</span><span class="value" id="strengthVal">70%</span></div>
+ <input id="strength" type="range" min="0" max="100" value="70">
+ <div class="row"><span class="label">Kamera</span><select id="facing"><option value="user">Depan</option><option value="environment" selected>Belakang</option></select></div>
+ <div class="actions"><button class="btn" id="start">Aktifkan Kamera</button><button class="btn primary" id="record" disabled>● Rekam</button></div>
+ <div class="actions"><button class="btn" id="switch" disabled>Balik Kamera</button><button class="btn" id="stop" disabled>Hentikan</button></div>
+</div>
+<div class="panel"><div class="status" id="status">Tekan “Aktifkan Kamera” lalu izinkan akses kamera. Efek blur AI memerlukan koneksi internet saat pertama kali dimuat.</div></div>
+<p class="note">Catatan beta: UmaCam memisahkan orang dari latar belakang dengan AI, lalu memburamkan latar. Hasil terbaik saat subjek terang dan tidak terlalu jauh. Ini efek software, bukan mode Cinematic asli iPhone. Rekaman diproses di browser dan disimpan ke perangkat.</p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
+<script>
+const video=document.getElementById('video'), canvas=document.getElementById('view'),ctx=canvas.getContext('2d');
+const maskCanvas=document.createElement('canvas'),mctx=maskCanvas.getContext('2d');
+const fgCanvas=document.createElement('canvas'),fctx=fgCanvas.getContext('2d');
+const statusEl=document.getElementById('status'),startBtn=document.getElementById('start'),recordBtn=document.getElementById('record'),stopBtn=document.getElementById('stop'),switchBtn=document.getElementById('switch');
+let stream=null,segmenter=null,raf=0,recorder=null,chunks=[],recording=false,startedAt=0,timer=null, facing='environment',lastMask=null;
+const blur=document.getElementById('blur'),strength=document.getElementById('strength');
+blur.oninput=()=>document.getElementById('blurVal').textContent=blur.value;
+strength.oninput=()=>document.getElementById('strengthVal').textContent=strength.value+'%';
+function setStatus(s){statusEl.textContent=s}
+function fitCanvases(w,h){for(const c of [canvas,maskCanvas,fgCanvas]){c.width=w;c.height=h}}
+async function initSegmenter(){
+ if(segmenter)return;
+ if(!window.SelfieSegmentation)throw new Error('Modul AI gagal dimuat. Periksa koneksi internet.');
+ segmenter=new SelfieSegmentation({locateFile:(file)=>`https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`});
+ segmenter.setOptions({modelSelection:1});
+ segmenter.onResults(results=>{lastMask=results.segmentationMask;renderFrame()});
+}
+function renderFrame(){
+ if(!video.videoWidth)return;
+ const w=canvas.width,h=canvas.height;
+ ctx.save();ctx.clearRect(0,0,w,h);
+ // Blurred background
+ ctx.filter=`blur(${Number(blur.value)}px)`;
+ ctx.drawImage(video,0,0,w,h);ctx.filter='none';
+ if(lastMask && Number(strength.value)>0){
+   mctx.clearRect(0,0,w,h);mctx.drawImage(lastMask,0,0,w,h);
+   fctx.clearRect(0,0,w,h);fctx.drawImage(video,0,0,w,h);
+   fctx.globalCompositeOperation='destination-in';fctx.globalAlpha=Number(strength.value)/100;
+   fctx.drawImage(maskCanvas,0,0,w,h);fctx.globalAlpha=1;fctx.globalCompositeOperation='source-over';
+   ctx.drawImage(fgCanvas,0,0,w,h);
+ }else if(Number(strength.value)===0){ctx.drawImage(video,0,0,w,h)}
+ ctx.restore();
+}
+async function loop(){
+ if(!stream)return;
+ if(segmenter && video.readyState>=2){try{await segmenter.send({image:video})}catch(e){renderFrame()}}
+ else renderFrame();
+ raf=requestAnimationFrame(loop);
+}
+async function startCamera(){
+ try{
+  startBtn.disabled=true;setStatus('Menyiapkan kamera dan AI…');
+  await initSegmenter();
+  stream=await navigator.mediaDevices.getUserMedia({audio:true,video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}}});
+  video.srcObject=stream;await video.play();fitCanvases(video.videoWidth,video.videoHeight);
+  lastMask=null;recordBtn.disabled=false;switchBtn.disabled=false;stopBtn.disabled=false;
+  document.getElementById('liveText').textContent='LIVE';setStatus('Kamera aktif. Arahkan ke orang/objek; blur latar diproses AI.');
+  loop();
+ }catch(e){startBtn.disabled=false;setStatus('Tidak bisa membuka kamera: '+e.message+'. Pastikan dibuka melalui HTTPS di Safari dan izin kamera diaktifkan.')}
+}
+function stopCamera(){
+ cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;
+ recordBtn.disabled=true;switchBtn.disabled=true;stopBtn.disabled=true;startBtn.disabled=false;
+ document.getElementById('liveText').textContent='STANDBY';setStatus('Kamera dihentikan.');
+}
+startBtn.onclick=startCamera;
+stopBtn.onclick=()=>{if(recording)stopRecording();stopCamera()};
+switchBtn.onclick=async()=>{const was=facing;facing=facing==='user'?'environment':'user';if(stream){stopCamera();await startCamera()}};
+function startRecording(){
+ if(!canvas.captureStream){setStatus('Browser ini belum mendukung perekaman canvas.');return}
+ const videoStream=canvas.captureStream(30);
+ const audioTrack=stream?.getAudioTracks()[0];if(audioTrack)videoStream.addTrack(audioTrack);
+ const mime=['video/mp4;codecs=h264','video/mp4','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+ try{recorder=new MediaRecorder(videoStream,mime?{mimeType:mime}:undefined)}catch(e){setStatus('Perekam tidak tersedia pada browser ini.');return}
+ chunks=[];recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+ recorder.onstop=()=>{
+  const type=recorder.mimeType||'video/webm',blob=new Blob(chunks,{type}),url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download='UmaCam-Cinematic.'+(type.includes('mp4')?'mp4':'webm');a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+  setStatus('Rekaman selesai. Jika unduhan tidak muncul, cek folder Unduhan/Files.');
+ };
+ recorder.start();recording=true;startedAt=Date.now();recordBtn.textContent='■ Stop';recordBtn.classList.remove('primary');timer=setInterval(()=>{const s=Math.floor((Date.now()-startedAt)/1000);document.getElementById('recTime').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')},500);
+}
+function stopRecording(){if(recorder&&recording)recorder.stop();recording=false;clearInterval(timer);recordBtn.textContent='● Rekam';recordBtn.classList.add('primary')}
+recordBtn.onclick=()=>{if(!recording)startRecording();else stopRecording()};
+if(!navigator.mediaDevices?.getUserMedia){startBtn.disabled=true;setStatus('Browser tidak mendukung akses kamera. Buka melalui Safari versi terbaru.')}
+</script>
+</body></html>
