@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CineCam XS" />
+  <title>CineCam XS - Cinematic Camera</title>
+
+  <!-- MediaPipe Selfie Segmentation (Versi Ringan untuk Mobile Safari) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
+
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    body {
+      background-color: #000;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      overflow: hidden;
+      height: 100dvh;
+      width: 100vw;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    /* Layar Kamera Utama */
+    #camera-container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0a0a0a;
+    }
+
+    video {
+      display: none;
+    }
+
+    canvas#output-canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: transform 0.25s cubic-bezier(0.25, 0.8, 0.25, 1);
+    }
+
+    /* Dynamic Island / Status Pill di Atas */
+    .top-bar {
+      position: absolute;
+      top: max(16px, env(safe-area-inset-top));
+      left: 0;
+      right: 0;
+      z-index: 20;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 20px;
+    }
+
+    .pill-badge {
+      background: rgba(20, 20, 20, 0.65);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pill-badge.recording {
+      background: rgba(220, 38, 38, 0.85);
+      border-color: rgba(255, 100, 100, 0.5);
+    }
+
+    .f-stop-badge {
+      color: #ffd60a;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Panel Kontrol Bawah Ala iPhone 15/16 Pro */
+    .bottom-controls {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 20;
+      padding: 16px 20px max(28px, env(safe-area-inset-bottom));
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 45%, rgba(0, 0, 0, 0));
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+
+    /* Kontrol Zoom (1x / 2x) */
+    .zoom-controls {
+      display: flex;
+      gap: 10px;
+      background: rgba(30, 30, 30, 0.6);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      padding: 4px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .zoom-btn {
+      background: transparent;
+      border: none;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .zoom-btn.active {
+      background: rgba(255, 255, 255, 0.2);
+      color: #ffd60a;
+      transform: scale(1.05);
+    }
+
+    /* Slider Blur / Aperture (f-stop) */
+    .aperture-control {
+      width: 100%;
+      max-width: 320px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(28, 28, 30, 0.65);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      padding: 8px 14px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .aperture-control span {
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffd60a;
+      min-width: 38px;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      width: 100%;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.25);
+      border-radius: 2px;
+      outline: none;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ffd60a;
+      cursor: pointer;
+      box-shadow: 0 0 8px rgba(0, 0, 0, 0.5);
+    }
+
+    /* Label Mode */
+    .mode-label {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1.5px;
+      color: #ffd60a;
+      text-transform: uppercase;
+    }
+
+    /* Baris Tombol Utama */
+    .shutter-row {
+      width: 100%;
+      max-width: 340px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0 12px;
+    }
+
+    .icon-btn {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: rgba(45, 45, 48, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 18px;
+    }
+
+    .icon-btn:active {
+      transform: scale(0.92);
+    }
+
+    /* Tombol Rekam Ala iPhone */
+    .shutter-outer {
+      width: 74px;
+      height: 74px;
+      border-radius: 50%;
+      border: 4px solid #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+
+    .shutter-inner {
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      background-color: #ff3b30;
+      transition: all 0.25s cubic-bezier(0.25, 0.8, 0.25, 1);
+    }
+
+    .shutter-outer.recording .shutter-inner {
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+    }
+
+    /* Overlay Loading Awal */
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      background: #000;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      text-align: center;
+      padding: 24px;
+    }
+
+    .spinner {
+      width: 36px;
+      height: 36px;
+      border: 3px solid rgba(255, 214, 10, 0.2);
+      border-top-color: #ffd60a;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Loading Screen -->
+  <div id="loading-overlay">
+    <div class="spinner"></div>
+    <div style="font-weight: 600; font-size: 15px;">Menyiapkan Neural Bokeh Engine...</div>
+    <div style="font-size: 12px; color: #8e8e93; max-width: 260px;">
+      Izinkan akses kamera saat diminta oleh Safari.
+    </div>
+  </div>
+
+  <!-- Viewport Kamera -->
+  <div id="camera-container">
+    <video id="input-video" playsinline autoplay muted></video>
+    <canvas id="output-canvas"></canvas>
+
+    <!-- Status Bar Atas -->
+    <div class="top-bar">
+      <div class="pill-badge" id="status-pill">
+        <span style="color: #30d158;">●</span> <span id="timer-text">HD • 30 FPS</span>
+      </div>
+      <div class="pill-badge f-stop-badge" id="fstop-display">
+        ƒ 2.0
+      </div>
+    </div>
+
+    <!-- Kontrol Bawah -->
+    <div class="bottom-controls">
+      <!-- Smooth Zoom -->
+      <div class="zoom-controls">
+        <button class="zoom-btn active" data-zoom="1">1x</button>
+        <button class="zoom-btn" data-zoom="1.5">1.5x</button>
+        <button class="zoom-btn" data-zoom="2">2x</button>
+      </div>
+
+      <!-- Kontrol Tingkat Blur (Aperture) -->
+      <div class="aperture-control">
+        <span>ƒ/1.4</span>
+        <input type="range" id="blur-slider" min="0" max="24" value="14" step="1" />
+        <span style="text-align: right;">ƒ/8</span>
+      </div>
+
+      <div class="mode-label">SINEMATIK</div>
+
+      <!-- Tombol Utama -->
+      <div class="shutter-row">
+        <!-- Foto Snapshot Cepat -->
+        <button class="icon-btn" id="snap-btn" title="Ambil Foto">📸</button>
+
+        <!-- Tombol Rekam Video -->
+        <div class="shutter-outer" id="record-btn">
+          <div class="shutter-inner"></div>
+        </div>
+
+        <!-- Ganti Kamera Depan/Belakang -->
+        <button class="icon-btn" id="flip-btn" title="Ganti Kamera">🔄</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const videoElement = document.getElementById('input-video');
+    const canvasElement = document.getElementById('output-canvas');
+    const canvasCtx = canvasElement.getContext('2d', { alpha: false });
+    const loadingOverlay = document.getElementById('loading-overlay');
+
+    // Offscreen canvas untuk masker AI agar GPU rendering cepat
+    const maskCanvas = document.createElement('canvas');
+    const maskCtx = maskCanvas.getContext('2d');
+    const personCanvas = document.createElement('canvas');
+    const personCtx = personCanvas.getContext('2d');
+
+    // State Aplikasi
+    let facingMode = 'user'; // Default kamera depan (bisa diubah ke 'environment')
+    let blurAmount = 14;     // Intensitas blur (px)
+    let currentZoom = 1;
+    let isRecording = false;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let recordSeconds = 0;
+    let timerInterval = null;
+    let cameraStream = null;
+    let isProcessingAI = false;
+
+    // UI Elements
+    const blurSlider = document.getElementById('blur-slider');
+    const fstopDisplay = document.getElementById('fstop-display');
+    const recordBtn = document.getElementById('record-btn');
+    const flipBtn = document.getElementById('flip-btn');
+    const snapBtn = document.getElementById('snap-btn');
+    const statusPill = document.getElementById('status-pill');
+    const timerText = document.getElementById('timer-text');
+    const zoomBtns = document.querySelectorAll('.zoom-btn');
+
+    // Update nilai f-stop visual saat slider digeser
+    blurSlider.addEventListener('input', (e) => {
+      blurAmount = parseInt(e.target.value, 10);
+      // Konversi nilai blur ke simulasi angka bukaan lensa (f/1.4 - f/8.0)
+      const fVal = (8.0 - (blurAmount / 24) * 6.6).toFixed(1);
+      fstopDisplay.textContent = `ƒ ${fVal}`;
+    });
+
+    // Smooth Zoom
+    zoomBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        zoomBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentZoom = parseFloat(btn.dataset.zoom);
+        updateCanvasTransform();
+      });
+    });
+
+    function updateCanvasTransform() {
+      const mirror = facingMode === 'user' ? -1 : 1;
+      canvasElement.style.transform = `scaleX(${mirror * currentZoom}) scaleY(${currentZoom})`;
+    }
+
+    // Inisialisasi MediaPipe Selfie Segmentation (Model 1 = Landscape/Ringan)
+    const selfieSegmentation = new SelfieSegmentation({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`
+    });
+
+    selfieSegmentation.setOptions({
+      modelSelection: 1, // Model ringan (cepat di chip A12 iPhone XS)
+      selfieMode: false
+    });
+
+    selfieSegmentation.onResults(onSegmentationResults);
+
+    // Fungsi Render Utama (Menggabungkan Background Blur + Subjek Tajam)
+    function onSegmentationResults(results) {
+      isProcessingAI = false;
+
+      if (loadingOverlay.style.display !== 'none') {
+        loadingOverlay.style.display = 'none';
+      }
+
+      const w = canvasElement.width;
+      const h = canvasElement.height;
+
+      if (w === 0 || h === 0) return;
+
+      // 1. Gambar masker segmentasi ke offscreen canvas
+      maskCtx.clearRect(0, 0, w, h);
+      maskCtx.drawImage(results.segmentationMask, 0, 0, w, h);
+
+      // 2. Potong objek manusia (tajam) menggunakan masker
+      personCtx.clearRect(0, 0, w, h);
+      personCtx.drawImage(results.image, 0, 0, w, h);
+      personCtx.globalCompositeOperation = 'destination-in';
+      personCtx.drawImage(maskCanvas, 0, 0, w, h);
+      personCtx.globalCompositeOperation = 'source-over';
+
+      // 3. Gambar latar belakang dengan efek blur GPU ke canvas utama
+      canvasCtx.save();
+      if (blurAmount > 0) {
+        canvasCtx.filter = `blur(${blurAmount}px)`;
+      } else {
+        canvasCtx.filter = 'none';
+      }
+      canvasCtx.drawImage(results.image, 0, 0, w, h);
+      canvasCtx.restore();
+
+      // 4. Timpa subjek manusia yang tajam di atas latar belakang blur
+      canvasCtx.drawImage(personCanvas, 0, 0, w, h);
+    }
+
+    // Menjalankan Kamera
+    async function startCamera() {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+      }
+
+      try {
+        // Resolusi 720p optimal untuk menjaga 30fps stabil di iPhone XS
+        const constraints = {
+          audio: true,
+          video: {
+            facingMode: facingMode,
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30, max: 30 }
+          }
+        };
+
+        cameraStream = await navigator.mediaDevices.getUserMedia(constraints);
+        videoElement.srcObject = cameraStream;
+
+        videoElement.onloadedmetadata = () => {
+          videoElement.play();
+          // Set ukuran canvas sesuai aspek rasio video
+          canvasElement.width = videoElement.videoWidth;
+          canvasElement.height = videoElement.videoHeight;
+          maskCanvas.width = videoElement.videoWidth;
+          maskCanvas.height = videoElement.videoHeight;
+          personCanvas.width = videoElement.videoWidth;
+          personCanvas.height = videoElement.videoHeight;
+
+          updateCanvasTransform();
+          requestAnimationFrame(processFrame);
+        };
+      } catch (err) {
+        alert('Gagal mengakses kamera. Pastikan dibuka lewat HTTPS (GitHub Pages) dan izin kamera diaktifkan.');
+        console.error(err);
+      }
+    }
+
+    // Loop pemrosesan frame tanpa menumpuk antrean (mencegah lag/freeze)
+    async function processFrame() {
+      if (videoElement.readyState >= 2 && !isProcessingAI) {
+        isProcessingAI = true;
+        await selfieSegmentation.send({ image: videoElement });
+      }
+      requestAnimationFrame(processFrame);
+    }
+
+    // Ganti Kamera Depan / Belakang
+    flipBtn.addEventListener('click', () => {
+      facingMode = facingMode === 'user' ? 'environment' : 'user';
+      startCamera();
+    });
+
+    // Ambil Foto Cepat (Snapshot)
+    snapBtn.addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = `CineCam_${Date.now()}.jpg`;
+      link.href = canvasElement.toDataURL('image/jpeg', 0.92);
+      link.click();
+    });
+
+    // Rekam Video
+    recordBtn.addEventListener('click', () => {
+      if (!isRecording) {
+        startRecording();
+      } else {
+        stopRecording();
+      }
+    });
+
+    function startRecording() {
+      recordedChunks = [];
+      const stream = canvasElement.captureStream(30);
+
+      // Tambahkan audio dari mikrofon jika tersedia
+      if (cameraStream && cameraStream.getAudioTracks().length > 0) {
+        stream.addTrack(cameraStream.getAudioTracks()[0]);
+      }
+
+      // Format MP4/WebM yang didukung Safari iOS
+      const mimeType = MediaRecorder.isTypeSupported('video/mp4') ? 'video/mp4' : 'video/webm';
+      mediaRecorder = new MediaRecorder(stream, { mimeType });
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data.size > 0) recordedChunks.push(e.data);
+      };
+
+      mediaRecorder.onstop = () => {
+        const blob = new Blob(recordedChunks, { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `CineCam_Video_${Date.now()}.${mimeType === 'video/mp4' ? 'mp4' : 'webm'}`;
+        a.click();
+      };
+
+      mediaRecorder.start();
+      isRecording = true;
+      recordBtn.classList.add('recording');
+      statusPill.classList.add('recording');
+
+      recordSeconds = 0;
+      timerText.textContent = '00:00';
+      timerInterval = setInterval(() => {
+        recordSeconds++;
+        const mins = String(Math.floor(recordSeconds / 60)).padStart(2, '0');
+        const secs = String(recordSeconds % 60).padStart(2, '0');
+        timerText.textContent = `${mins}:${secs}`;
+      }, 1000);
+    }
+
+    function stopRecording() {
+      if (mediaRecorder && isRecording) {
+        mediaRecorder.stop();
+        isRecording = false;
+        recordBtn.classList.remove('recording');
+        statusPill.classList.remove('recording');
+        clearInterval(timerInterval);
+        timerText.textContent = 'HD • 30 FPS';
+      }
+    }
+
+    // Mulai saat halaman dibuka
+    window.addEventListener('load', startCamera);
+  </script>
+</body>
+</html>
